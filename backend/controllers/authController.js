@@ -1,6 +1,8 @@
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { createUser, getUserByEmail, getUserByIdentifier } = require('../models/userModel');
+const { getActiveShift: getActiveShiftForLogin, startShift: startShiftForLogin } = require('../models/officerModel');
+const { logAudit } = require('../middleware/audit');
 
 function sendResponse(res, statusCode, success, message, data = {}) {
   return res.status(statusCode).json({
@@ -45,10 +47,11 @@ async function register(req, res) {
     }
 
     const password_hash = await bcrypt.hash(password, 10);
-    const user = await createUser(email, password_hash, role, name, phone, license_number, badge_number, null);
+    const newUser = await createUser(email, password_hash, role, name, phone, license_number, badge_number, null);
+    logAudit(newUser.user_id, 'USER_REGISTERED', 'users', newUser.user_id);
 
     return sendResponse(res, 201, true, 'Registration successful', {
-      user: sanitizeUser(user),
+      user: sanitizeUser(newUser),
     });
   } catch (error) {
     return sendResponse(res, 500, false, 'Registration failed', {
@@ -95,6 +98,17 @@ async function login(req, res) {
       process.env.JWT_SECRET,
       { expiresIn: '24h' }
     );
+
+    if (user.role === 'officer') {
+      try {
+        const existingShift = await getActiveShiftForLogin(user.user_id);
+        if (!existingShift) {
+          await startShiftForLogin(user.user_id, user.beat_area ?? null, user.jurisdiction_id ?? null);
+        }
+      } catch (shiftErr) {
+        console.error('[SHIFT] Auto-shift creation failed on login:', shiftErr.message);
+      }
+    }
 
     return sendResponse(res, 200, true, 'Login successful', {
       token,

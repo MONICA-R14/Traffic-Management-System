@@ -1,0 +1,309 @@
+/* Officer Showcase Carousel — ported from stripe-sessions-style-flex-carousel
+   Layout/animation mechanics: original by @simeydotme
+   Recolored to TrafficOS dark theme; content adapted for officer data */
+
+/* ── Container ──────────────────────────────────────────── */
+.oc-wrap {
+  background: var(--glass);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 18px 18px 14px;
+  backdrop-filter: blur(10px);
+  margin-bottom: 16px;
+}
+
+.oc-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+/* ── Carousel shell ─────────────────────────────────────── */
+.carousel {
+  display: grid;
+  transform: translate3d(0, 0, 0.1px);
+}
+
+.carousel__list {
+  display: flex;
+  overflow: hidden;
+  list-style: none;
+  padding: 1.4em 0 1.8em;
+  margin: 0;
+  contain: layout;
+  isolation: isolate;
+}
+
+/* ── Individual item ─────────────────────────────────────── */
+.carousel__item {
+  --oc-h: calc(56vh - 40px);
+  --oc-w: 300px;
+
+  display: grid;
+  position: relative;
+  align-content: start;
+  margin: 0 7px;
+  padding: 0;
+  flex: 1 1 8%;
+  height: var(--oc-h);
+  overflow: hidden;
+  background: rgba(10, 22, 40, 0.9);
+  border-radius: 14px;
+  transform: translate3d(0, 0, 0.1px);
+  box-shadow:
+    rgba(0, 0, 0, 0.55) 0px 3px 15px 2px,
+    rgba(0, 0, 0, 0.35) 0px 12px 28px 0px,
+    rgba(59, 130, 246, 0.06) 0px 0px 0px 1px inset;
+  contain: layout;
+  isolation: isolate;
+  cursor: pointer;
+}
+
+.carousel__item,
+.carousel__item * {
+  transition: all 0.6s cubic-bezier(0.55, 0.24, 0.18, 1);
+  user-select: none;
+}
+
+.carousel__image,
+.carousel__contents {
+  width: var(--oc-w);
+  height: auto;
+}
+
+.carousel__item:hover {
+  flex-basis: calc(var(--oc-w) / 2);
+  transition: all 0.3s ease;
+}
+
+.carousel__item[data-active] {
+  flex-basis: var(--oc-w);
+  flex-grow: 0;
+  cursor: default;
+}
+
+/* ── Depth effect: nth-child positions (active = position 5) ── */
+.carousel__item:nth-child(3),
+.carousel__item:nth-child(10) {
+  flex: 0 0 10px;
+}
+
+.carousel__item:nth-child(2) {
+  flex: 0 0 5px;
+  transform: translateX(-40px);
+}
+
+.carousel__item:nth-child(11) {
+  flex: 0 0 5px;
+  transform: translateX(40px);
+}
+
+.carousel__item:nth-child(1),
+.carousel__item:nth-child(n + 12) {
+  flex: 0 0 0px;
+  margin: 0;
+  box-shadow: none;
+  opacity: 0 !important;
+}
+
+/* Dim images on far items */
+.carousel__item:not(:nth-child(n + 5)) img,
+.carousel__item:nth-child(n + 9) img {
+  opacity: 0.45;
+}
+
+/* Hide all children on very far items */
+.carousel__item:not(:nth-child(n + 4)) *,
+.carousel__item:nth-child(n + 10) * {
+  opacity: 0 !important;
+}
+
+/* ── Avatar image ─────────────────────────────────────────── */
+.carousel__item img {
+  display: block;
+  position: absolute;
+  width: var(--oc-w);
+  height: 100%;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: -1;
+  aspect-ratio: 2/3;
+  object-fit: cover;
+  filter: saturate(0.35) contrast(0.8) brightness(0.65);
+}
+
+/* Blue-purple gradient overlay on non-active items — slides away on active */
+.carousel__item::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+  opacity: 1;
+  background: linear-gradient(
+    160deg,
+    rgba(5, 13, 26, 0) 40%,
+    rgba(59, 130, 246, 0.5) 70%,
+    rgba(139, 92, 246, 0.6) 100%
+  );
+  transition: all 0.66s cubic-bezier(0.55, 0.24, 0.18, 1);
+}
+
+.carousel__item[data-active]::after {
+  transform: translateY(100%);
+}
+
+.carousel__item[data-active],
+.carousel__item[data-active] * {
+  opacity: 1;
+  filter: none;
+}
+
+/* ── Content panel (overlaid at top-left of card) ─────────── */
+.carousel__contents {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: flex-start;
+  min-height: 260px;
+  padding: 1em;
+  z-index: 2;
+  background-image: radial-gradient(
+    ellipse at 0px 0px,
+    rgba(0, 0, 0, 0.7) 20%,
+    transparent 55%
+  );
+  background-size: 170% 280px;
+  background-repeat: no-repeat;
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+/* All content elements slide in from left when active */
+.oc-name,
+.oc-badge-num,
+.oc-jurisdiction,
+.oc-risk,
+.oc-stats {
+  opacity: 0;
+  transform: translateX(-180px);
+  transition-duration: 1s;
+  margin: 0;
+}
+
+.carousel__item[data-active] .oc-name        { opacity: 1; transform: translateX(0); transition-duration: 0.66s; transition-delay: 0.14s; }
+.carousel__item[data-active] .oc-badge-num   { opacity: 1; transform: translateX(0); transition-duration: 0.66s; transition-delay: 0.09s; }
+.carousel__item[data-active] .oc-jurisdiction { opacity: 1; transform: translateX(0); transition-duration: 0.66s; transition-delay: 0.06s; }
+.carousel__item[data-active] .oc-risk        { opacity: 1; transform: translateX(0); transition-duration: 0.66s; transition-delay: 0.04s; }
+.carousel__item[data-active] .oc-stats       { opacity: 1; transform: translateX(0); transition-duration: 0.66s; transition-delay: 0.02s; }
+
+/* ── Content typography ───────────────────────────────────── */
+.oc-name {
+  color: #e8eff4;
+  font-size: 1.3em;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+  line-height: 1.2;
+  max-width: 14em;
+  margin-bottom: 3px !important;
+}
+
+.oc-badge-num {
+  font-size: 0.72em;
+  letter-spacing: 1.3px;
+  font-weight: 600;
+  text-transform: uppercase;
+  color: transparent;
+  background: linear-gradient(270deg, #60a5fa, #a78bfa);
+  background-clip: text;
+  -webkit-background-clip: text;
+  margin-bottom: 2px !important;
+}
+
+.oc-jurisdiction {
+  font-size: 0.7em;
+  color: rgba(148, 163, 184, 0.75);
+  font-weight: 500;
+  margin-bottom: 8px !important;
+}
+
+.oc-risk {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 7px !important;
+}
+
+.oc-risk-score {
+  font-size: 10px;
+  color: rgba(148, 163, 184, 0.7);
+  font-weight: 500;
+}
+
+.oc-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-bottom: 4px !important;
+}
+
+.oc-stat-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 10.5px;
+}
+
+.oc-stat-row span   { color: rgba(148, 163, 184, 0.65); }
+.oc-stat-row strong { color: #e2e8f0; font-weight: 600; }
+
+/* ── Nav buttons ──────────────────────────────────────────── */
+.carousel__nav {
+  padding: 0.6em 0.25em 0;
+  justify-self: end;
+  grid-row: 1;
+  display: flex;
+  justify-content: space-between;
+  gap: 0.8em;
+}
+
+.oc-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 16px;
+  background: var(--glass2);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  color: var(--text2);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.2s, border-color 0.2s, color 0.2s;
+}
+
+.oc-btn:hover {
+  background: rgba(59, 130, 246, 0.12);
+  border-color: var(--accent);
+  color: var(--accent2);
+}
+
+.oc-btn svg {
+  fill: currentColor;
+  flex-shrink: 0;
+}
+
+/* ── Counter badge ────────────────────────────────────────── */
+.oc-counter {
+  font-size: 11px;
+  color: var(--text2);
+  background: var(--glass2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 3px 9px;
+}

@@ -56,14 +56,18 @@ async function createDispute(challan_id, user_id, reason) {
 async function getPendingDisputes() {
   const sql = `
     SELECT d.dispute_id, d.reason, d.status, d.created_at,
-    c.challan_id, c.base_fine, c.location,
+    c.challan_id, c.base_fine, c.base_violation_fine, c.fine_multiplier,
+    c.repeat_offense_count, c.fine_amount, c.due_date, c.challan_date,
+    c.status AS challan_status, c.location, c.notes,
     v.vehicle_number, vl.violation_name,
-    u.name AS user_name, u.email AS user_email
+    u.name AS user_name, u.email AS user_email,
+    officer.name AS officer_name
     FROM disputes d
     JOIN challans c ON d.challan_id = c.challan_id
     JOIN vehicles v ON c.vehicle_id = v.vehicle_id
     JOIN violations vl ON c.violation_id = vl.violation_id
     JOIN users u ON d.user_id = u.user_id
+    JOIN users officer ON c.officer_id = officer.user_id
     WHERE d.status = 'pending'
     ORDER BY d.created_at DESC
   `;
@@ -72,16 +76,29 @@ async function getPendingDisputes() {
   return rows;
 }
 
-async function resolveDispute(dispute_id, status, admin_remark) {
+async function getChallanWithOwnership(challan_id, user_id) {
+  const sql = `
+    SELECT c.*
+    FROM challans c
+    JOIN user_vehicles uv ON c.vehicle_id = uv.vehicle_id
+    WHERE c.challan_id = ? AND uv.user_id = ?
+    LIMIT 1
+  `;
+  const [rows] = await pool.execute(sql, [challan_id ?? null, user_id ?? null]);
+  return rows.length > 0 ? rows[0] : null;
+}
+
+async function resolveDispute(dispute_id, status, admin_remark, resolved_by) {
   const sql = `
     UPDATE disputes
-    SET status = ?, admin_remark = ?
+    SET status = ?, admin_remark = ?, resolved_by = ?, resolved_at = NOW()
     WHERE dispute_id = ?
   `;
 
   const [result] = await pool.execute(sql, [
     status ?? null,
     admin_remark ?? null,
+    resolved_by ?? null,
     dispute_id ?? null,
   ]);
 
@@ -89,6 +106,7 @@ async function resolveDispute(dispute_id, status, admin_remark) {
     dispute_id: dispute_id ?? null,
     status: status ?? null,
     admin_remark: admin_remark ?? null,
+    resolved_by: resolved_by ?? null,
     affectedRows: result.affectedRows,
   };
 }
@@ -111,8 +129,9 @@ async function updateChallanStatus(challan_id, status) {
 
 async function getMyDisputes(user_id) {
   const sql = `
-    SELECT d.dispute_id, d.reason, d.status, d.admin_remark, d.created_at,
-    c.challan_id, c.base_fine, c.location,
+    SELECT d.dispute_id, d.reason, d.status, d.admin_remark, d.created_at, d.resolved_at,
+    c.challan_id, c.base_fine, c.base_violation_fine, c.fine_multiplier,
+    c.repeat_offense_count, c.fine_amount, c.due_date, c.status AS challan_status, c.location,
     v.vehicle_number, vl.violation_name
     FROM disputes d
     JOIN challans c ON d.challan_id = c.challan_id
@@ -126,8 +145,28 @@ async function getMyDisputes(user_id) {
   return rows;
 }
 
+async function getResolvedDisputes() {
+  const sql = `
+    SELECT d.dispute_id, d.reason, d.status, d.admin_remark, d.created_at, d.resolved_at,
+    c.challan_id, c.base_fine, c.fine_amount, c.due_date, c.status AS challan_status, c.location,
+    v.vehicle_number, vl.violation_name,
+    u.name AS user_name, u.email AS user_email
+    FROM disputes d
+    JOIN challans c ON d.challan_id = c.challan_id
+    JOIN vehicles v ON c.vehicle_id = v.vehicle_id
+    JOIN violations vl ON c.violation_id = vl.violation_id
+    JOIN users u ON d.user_id = u.user_id
+    WHERE d.status IN ('accepted', 'rejected')
+    ORDER BY d.resolved_at DESC
+    LIMIT 200
+  `;
+  const [rows] = await pool.execute(sql);
+  return rows;
+}
+
 module.exports = {
   getChallanById,
+  getChallanWithOwnership,
   getDisputeByChallan,
   getDisputeById,
   createDispute,
@@ -135,4 +174,5 @@ module.exports = {
   resolveDispute,
   updateChallanStatus,
   getMyDisputes,
+  getResolvedDisputes,
 };
