@@ -10,6 +10,7 @@ import PrivateRoute              from './components/PrivateRoute';
 import Sidebar                   from './components/Sidebar';
 import Topbar                    from './components/Topbar';
 import Login                     from './pages/Login';
+import Register                  from './pages/Register';
 import PublicLookup              from './pages/PublicLookup';
 import AdminDashboard            from './pages/admin/AdminDashboard';
 import AdminChallans            from './pages/admin/AdminChallans';
@@ -18,6 +19,7 @@ import AdminOfficers            from './pages/admin/AdminOfficers';
 import AdminDisputes            from './pages/admin/AdminDisputes';
 import AdminAnalytics           from './pages/admin/AdminAnalytics';
 import AdminSettings            from './pages/admin/AdminSettings';
+import OfficerActivity          from './pages/admin/OfficerActivity';
 import OfficerDashboard          from './pages/officer/OfficerDashboard';
 import IssueChallan              from './pages/officer/IssueChallan';
 import MyChallans                from './pages/officer/MyChallans';
@@ -60,8 +62,9 @@ function AppLayout() {
             <Route path="/admin/vehicles"   element={<AdminVehicles />} />
             <Route path="/admin/officers"   element={<AdminOfficers />} />
             <Route path="/admin/disputes"   element={<AdminDisputes />} />
-            <Route path="/admin/analytics"  element={<AdminAnalytics />} />
-            <Route path="/admin/settings"   element={<AdminSettings />} />
+            <Route path="/admin/analytics"        element={<AdminAnalytics />} />
+            <Route path="/admin/officer-activity" element={<OfficerActivity />} />
+            <Route path="/admin/settings"         element={<AdminSettings />} />
           </Route>
 
           {/* Officer routes */}
@@ -116,9 +119,10 @@ export default function App() {
           <ModalProvider>
             <ConfirmProvider>
               <Routes>
-                <Route path="/login"  element={<Login />} />
-                <Route path="/lookup" element={<PublicLookup />} />
-                <Route path="/"       element={<Navigate to="/login" replace />} />
+                <Route path="/login"    element={<Login />} />
+                <Route path="/register" element={<Register />} />
+                <Route path="/lookup"  element={<PublicLookup />} />
+                <Route path="/"        element={<Navigate to="/login" replace />} />
                 <Route path="/*"      element={<AppLayout />} />
               </Routes>
             </ConfirmProvider>

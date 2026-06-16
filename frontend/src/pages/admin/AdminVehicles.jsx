@@ -76,6 +76,47 @@ function VehicleDetailModal({ vehicle, onClose }) {
   );
 }
 
+function OcrAnalysisBox({ claim }) {
+  if (claim.ocr_status === 'failed') {
+    return (
+      <div style={{ background: 'rgba(100,116,139,.12)', border: '1px solid var(--border)', borderRadius: 8, padding: '10px 12px', marginBottom: 12 }}>
+        <div style={{ fontWeight: 700, fontSize: 12, marginBottom: 6 }}>🔍 OCR Analysis</div>
+        <div style={{ fontSize: 12, color: 'var(--text2)' }}>❌ Could not extract chassis number</div>
+        {claim.ocr_raw_text && (
+          <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 6, fontStyle: 'italic' }}>
+            Raw text preview: "{claim.ocr_raw_text}"
+          </div>
+        )}
+        <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 6 }}>Manual review required</div>
+      </div>
+    );
+  }
+
+  if (claim.chassis_match === true) {
+    return (
+      <div style={{ background: 'rgba(16,185,129,.12)', border: '1px solid rgba(16,185,129,.3)', borderRadius: 8, padding: '10px 12px', marginBottom: 12 }}>
+        <div style={{ fontWeight: 700, fontSize: 12, marginBottom: 4 }}>🔍 OCR Analysis</div>
+        <div style={{ fontSize: 12, color: '#6ee7b7' }}>✅ OCR verified — chassis matched automatically</div>
+      </div>
+    );
+  }
+
+  // success/partial OCR but mismatch
+  return (
+    <div style={{ background: 'rgba(239,68,68,.1)', border: '1px solid rgba(239,68,68,.3)', borderRadius: 8, padding: '10px 12px', marginBottom: 12 }}>
+      <div style={{ fontWeight: 700, fontSize: 12, marginBottom: 6 }}>🔍 OCR Analysis</div>
+      <div style={{ fontSize: 12, fontFamily: 'monospace', marginBottom: 3 }}>
+        Extracted: {claim.ocr_extracted_chassis || '—'} ❌
+      </div>
+      <div style={{ fontSize: 12, fontFamily: 'monospace', marginBottom: 6 }}>
+        DB Chassis: {claim.db_chassis || '— (none on file)'}
+      </div>
+      <div style={{ fontSize: 12, color: '#fca5a5', marginBottom: 4 }}>⚠️ Mismatch — manual review required</div>
+      <div style={{ fontSize: 11, color: 'var(--text3)' }}>Confidence: {Number(claim.ocr_confidence ?? 0).toFixed(1)}%</div>
+    </div>
+  );
+}
+
 function ClaimReviewModal({ claim, onClose, onResolved }) {
   const showToast = useToast();
   const [remark,    setRemark]    = useState('');
@@ -126,11 +167,12 @@ function ClaimReviewModal({ claim, onClose, onResolved }) {
           )}
           {claim.rc_document_path && (
             <div style={{ marginBottom: 12 }}>
-              <a href={`/${claim.rc_document_path}`} target="_blank" rel="noreferrer" className="btn btn-sec btn-sm">
+              <a href={`${api.defaults.baseURL}/${claim.rc_document_path}`} target="_blank" rel="noreferrer" className="btn btn-sec btn-sm">
                 📄 Download RC Document
               </a>
             </div>
           )}
+          {claim.claim_type === 'new' && claim.ocr_status && <OcrAnalysisBox claim={claim} />}
           <div className="form-g">
             <label className="lbl">Admin Remark <span style={{ color: '#f87171' }}>*</span></label>
             <textarea className="inp" rows={3} value={remark} onChange={e => setRemark(e.target.value)} placeholder="Explain decision…" style={{ resize: 'vertical' }} />
@@ -146,12 +188,13 @@ function ClaimReviewModal({ claim, onClose, onResolved }) {
   );
 }
 
-const STATUS_OPTS = ['all','claimed','unclaimed','stolen','pending_claim'];
+const STATUS_OPTS = ['all','claimed','unregistered','stolen','pending_claim'];
 
 export default function AdminVehicles() {
   const showToast = useToast();
   const [vehicles,   setVehicles]   = useState([]);
   const [claims,     setClaims]     = useState([]);
+  const [resolvedClaims, setResolvedClaims] = useState([]);
   const [loading,    setLoading]    = useState(true);
   const [tab,        setTab]        = useState('vehicles');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -177,10 +220,19 @@ export default function AdminVehicles() {
       .finally(() => setLoading(false));
   }, []);
 
+  const loadResolvedClaims = useCallback(() => {
+    setLoading(true);
+    api.get('/api/admin/vehicle-claims/resolved')
+      .then(r => setResolvedClaims(r.data?.data?.claims ?? []))
+      .catch(() => {})
+      .finally(() => setLoading(false));
+  }, []);
+
   useEffect(() => {
     if (tab === 'vehicles') loadVehicles();
-    else loadClaims();
-  }, [tab, loadVehicles, loadClaims]);
+    else if (tab === 'claims') loadClaims();
+    else loadResolvedClaims();
+  }, [tab, loadVehicles, loadClaims, loadResolvedClaims]);
 
   async function toggleStolen(vehicle) {
     const newStatus = vehicle.status === 'stolen' ? 'claimed' : 'stolen';
@@ -216,6 +268,9 @@ export default function AdminVehicles() {
           </button>
           <button className={`btn btn-sm ${tab === 'claims' ? 'btn-primary' : 'btn-sec'}`} onClick={() => setTab('claims')}>
             Pending Claims {claims.length > 0 && `(${claims.length})`}
+          </button>
+          <button className={`btn btn-sm ${tab === 'resolved' ? 'btn-primary' : 'btn-sec'}`} onClick={() => setTab('resolved')}>
+            Resolved Claims
           </button>
           {tab === 'vehicles' && (
             <>
@@ -269,7 +324,7 @@ export default function AdminVehicles() {
               </table>
             </div>
           )
-        ) : (
+        ) : tab === 'claims' ? (
           claims.length === 0 ? (
             <div className="empty"><div className="ei">✅</div><p>No pending vehicle claims</p></div>
           ) : (
@@ -283,10 +338,48 @@ export default function AdminVehicles() {
                       By <strong>{c.user_name}</strong> · {fmtDate(c.created_at)}
                     </div>
                     {c.chassis_last4 && <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 2 }}>Chassis last 4: {c.chassis_last4}</div>}
+                    {c.claim_type === 'new' && c.ocr_status && (
+                      <div style={{ marginTop: 6 }}>
+                        {c.ocr_status === 'failed' ? (
+                          <span className="badge bc">🔍 OCR: not extracted</span>
+                        ) : c.chassis_match === false ? (
+                          <span className="badge bu">🔍 OCR: mismatch</span>
+                        ) : (
+                          <span className="badge ba">🔍 OCR: extracted</span>
+                        )}
+                      </div>
+                    )}
                   </div>
                   <button className="btn btn-warn btn-sm" onClick={() => setReviewClaim(c)}>
                     Review
                   </button>
+                </div>
+              ))}
+            </div>
+          )
+        ) : (
+          resolvedClaims.length === 0 ? (
+            <div className="empty"><div className="ei">📋</div><p>No resolved claims yet</p></div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {resolvedClaims.map(c => (
+                <div key={c.id} style={{ background: 'var(--bg3)', borderRadius: 10, padding: '14px 16px', border: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                  <div>
+                    <div style={{ fontFamily: 'monospace', fontWeight: 700, fontSize: 14, marginBottom: 4 }}>{c.vehicle_number}</div>
+                    <div style={{ fontSize: 12, color: 'var(--text2)' }}>
+                      {c.claim_type === 'new' ? '📄 New Registration Claim' : '🔑 Chassis Match Claim'} ·
+                      By <strong>{c.user_name}</strong> · {fmtDate(c.reviewed_at ?? c.created_at)}
+                    </div>
+                    {c.admin_remark && <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 2 }}>{c.admin_remark}</div>}
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <Badge status={c.status === 'approved' ? 'active' : 'unpaid'} label={c.status} />
+                    {c.auto_approved ? (
+                      <span className="badge ba">🤖 Auto-approved via OCR</span>
+                    ) : (
+                      <span style={{ fontSize: 12, color: 'var(--text3)' }}>{c.reviewer_name ?? '—'}</span>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>

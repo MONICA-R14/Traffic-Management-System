@@ -11,7 +11,7 @@ import { fmtMoney, fmtDate } from '../../utils/format';
 
 const STEPS = ['Vehicle ID', 'Violation Details', 'Review & Submit'];
 
-const VEHICLE_TYPES = ['2-wheeler', '4-wheeler', 'commercial', 'heavy'];
+const VEHICLE_TYPES = ['2-wheeler', '4-wheeler', 'commercial'];
 
 async function reverseGeocode(lat, lon) {
   const res = await fetch(

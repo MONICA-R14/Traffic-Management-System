@@ -1,6 +1,8 @@
 import React from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from './ui/Toast';
+import api from '../services/api';
 
 const NAV = {
   admin: [
@@ -16,9 +18,10 @@ const NAV = {
     {
       label: 'Operations',
       items: [
-        { path: '/admin/disputes',  icon: '⚖️',  text: 'Disputes' },
-        { path: '/admin/analytics', icon: '📈', text: 'Analytics' },
-        { path: '/admin/settings',  icon: '⚙️',  text: 'Settings' },
+        { path: '/admin/disputes',         icon: '⚖️',  text: 'Disputes' },
+        { path: '/admin/analytics',        icon: '📈', text: 'Analytics' },
+        { path: '/admin/officer-activity', icon: '🔍', text: 'Officer Activity' },
+        { path: '/admin/settings',         icon: '⚙️',  text: 'Settings' },
       ],
     },
   ],
@@ -57,10 +60,19 @@ const ROLE_BADGE = {
 
 export default function Sidebar() {
   const { user, logout } = useAuth();
-  const navigate = useNavigate();
-  const sections = NAV[user?.role] ?? [];
+  const navigate  = useNavigate();
+  const showToast = useToast();
+  const sections  = NAV[user?.role] ?? [];
 
-  function handleLogout() {
+  async function handleLogout() {
+    if (user?.role === 'officer') {
+      try {
+        await api.put('/api/officer/shifts/end');
+        showToast('Shift ended automatically', 'success');
+      } catch {
+        // no active shift or network error — proceed with logout regardless
+      }
+    }
     logout();
     navigate('/login', { replace: true });
   }

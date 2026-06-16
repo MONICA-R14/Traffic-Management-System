@@ -1,6 +1,6 @@
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
-const { createUser, getUserByEmail, getUserByIdentifier } = require('../models/userModel');
+const { createUser, getUserByEmail, getUserByIdentifier, getUserByLicenseNumber } = require('../models/userModel');
 const { getActiveShift: getActiveShiftForLogin, startShift: startShiftForLogin } = require('../models/officerModel');
 const { logAudit } = require('../middleware/audit');
 
@@ -27,30 +27,43 @@ function sanitizeUser(user) {
 
 async function register(req, res) {
   try {
-    const {
-      email,
-      password,
-      role,
-      name,
-      phone,
-      license_number,
-      badge_number,
-    } = req.body || {};
+    const { name, email, password, phone, license_number } = req.body || {};
 
-    if (!email || !password) {
-      return sendResponse(res, 400, false, 'Email and password are required', {});
+    if (!name || !email || !password || !phone || !license_number) {
+      return sendResponse(res, 400, false, 'All fields are required (name, email, password, phone, license_number)', {});
     }
 
-    const existingUser = await getUserByEmail(email);
-    if (existingUser) {
-      return sendResponse(res, 409, false, 'User already exists', {});
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRegex.test(email)) {
+      return sendResponse(res, 400, false, 'Invalid email format', {});
+    }
+
+    const existingEmail = await getUserByEmail(email);
+    if (existingEmail) {
+      return sendResponse(res, 409, false, 'Email already registered', {});
+    }
+
+    const existingLicense = await getUserByLicenseNumber(license_number.toUpperCase());
+    if (existingLicense) {
+      return sendResponse(res, 409, false, 'License number already in use', {});
     }
 
     const password_hash = await bcrypt.hash(password, 10);
-    const newUser = await createUser(email, password_hash, role, name, phone, license_number, badge_number, null);
+    const newUser = await createUser(email, password_hash, 'user', name, phone, license_number.toUpperCase(), null, null);
     logAudit(newUser.user_id, 'USER_REGISTERED', 'users', newUser.user_id);
 
+    if (!process.env.JWT_SECRET) {
+      return sendResponse(res, 500, false, 'JWT secret is not configured', {});
+    }
+
+    const token = jwt.sign(
+      { id: newUser.user_id, email: newUser.email, role: 'user', name: newUser.name },
+      process.env.JWT_SECRET,
+      { expiresIn: '24h' }
+    );
+
     return sendResponse(res, 201, true, 'Registration successful', {
+      token,
       user: sanitizeUser(newUser),
     });
   } catch (error) {

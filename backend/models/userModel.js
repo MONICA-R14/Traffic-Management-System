@@ -62,8 +62,17 @@ async function getUserByEmail(email) {
   return rows.length > 0 ? rows[0] : null;
 }
 
+async function getUserByLicenseNumber(license_number) {
+  const [rows] = await pool.execute(
+    'SELECT user_id FROM users WHERE license_number = ? LIMIT 1',
+    [license_number]
+  );
+  return rows.length > 0 ? rows[0] : null;
+}
+
 module.exports = {
   createUser,
   getUserByIdentifier,
   getUserByEmail,
+  getUserByLicenseNumber,
 };

@@ -122,7 +122,23 @@ export default function Login() {
           </div>
         </div>
 
-        <div style={{ textAlign: 'center', marginTop: 18 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, margin: '18px 0 10px' }}>
+          <div style={{ flex: 1, height: 1, background: 'var(--border)' }} />
+          <span style={{ fontSize: 11, color: 'var(--text3)' }}>or</span>
+          <div style={{ flex: 1, height: 1, background: 'var(--border)' }} />
+        </div>
+
+        <Link to="/register" style={{ display: 'block', textDecoration: 'none' }}>
+          <button
+            type="button"
+            className="btn btn-out"
+            style={{ width: '100%', justifyContent: 'center', padding: '10px 18px' }}
+          >
+            🆕 New citizen? Create account →
+          </button>
+        </Link>
+
+        <div style={{ textAlign: 'center', marginTop: 14 }}>
           <Link
             to="/lookup"
             style={{ fontSize: 12, color: 'var(--accent2)', opacity: 0.85 }}

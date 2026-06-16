@@ -41,6 +41,8 @@ function sendResponse(res, statusCode, success, message, data = {}) {
   });
 }
 
+const VALID_VEHICLE_TYPES = ['2-wheeler', '4-wheeler', 'commercial'];
+
 async function issueChallan(req, res) {
   try {
     const {
@@ -65,6 +67,10 @@ async function issueChallan(req, res) {
     if (!vehicle) {
       if (!vehicle_type) {
         return sendResponse(res, 400, false, 'vehicle_type is required for a new vehicle', {});
+      }
+
+      if (!VALID_VEHICLE_TYPES.includes(vehicle_type)) {
+        return sendResponse(res, 400, false, `vehicle_type must be one of: ${VALID_VEHICLE_TYPES.join(', ')}`, {});
       }
 
       vehicle = await createVehicle(

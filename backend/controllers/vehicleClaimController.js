@@ -1,3 +1,4 @@
+const path = require('path');
 const {
   getVehicleByNumber,
   createVehicleForClaim,
@@ -5,10 +6,17 @@ const {
   setVehicleUnregistered,
   createClaim,
   getPendingClaims,
+  getResolvedClaims,
+  updateClaimOcr,
   getClaimById,
   resolveClaim: resolveClaimInModel,
 } = require('../models/vehicleClaimModel');
 const { logAudit } = require('../middleware/audit');
+const { extractChassisFromRC, chassisMatches } = require('../utils/ocrService');
+const { createNotification } = require('../models/notificationModel');
+
+const OCR_IMAGE_EXTENSIONS = ['.jpg', '.jpeg', '.png'];
+const VALID_VEHICLE_TYPES = ['2-wheeler', '4-wheeler', 'commercial'];
 
 function sendResponse(res, statusCode, success, message, data = {}) {
   return res.status(statusCode).json({ success, message, data });
@@ -71,6 +79,10 @@ async function claimNew(req, res) {
       return sendResponse(res, 400, false, 'vehicle_number and vehicle_type are required', {});
     }
 
+    if (!VALID_VEHICLE_TYPES.includes(vehicle_type)) {
+      return sendResponse(res, 400, false, `vehicle_type must be one of: ${VALID_VEHICLE_TYPES.join(', ')}`, {});
+    }
+
     if (!file) {
       return sendResponse(res, 400, false, 'rc_document file is required', {});
     }
@@ -83,16 +95,84 @@ async function claimNew(req, res) {
     }
 
     const vehicle = await createVehicleForClaim(normalized, vehicle_type, chassis_number ?? null);
+    const relativeDocPath = path.relative(path.join(__dirname, '..'), file.path).split(path.sep).join('/');
     const claim = await createClaim(
-      vehicle.vehicle_id, req.user.id, 'new', null, file.path, 'pending'
+      vehicle.vehicle_id, req.user.id, 'new', null, relativeDocPath, 'pending'
     );
     logAudit(req.user.id, 'VEHICLE_CLAIM_SUBMITTED', 'vehicle_claims', claim.id);
+
+    // ── OCR-assisted chassis verification (never blocks claim submission) ──
+    let ocr = { success: false, extracted_chassis: null, confidence: 0, raw_text: '', method: 'failed' };
+    try {
+      const ext = path.extname(file.originalname || file.path).toLowerCase();
+      if (OCR_IMAGE_EXTENSIONS.includes(ext)) {
+        ocr = await extractChassisFromRC(file.path);
+      }
+    } catch {
+      // OCR must never crash claim submission — fall through with failed result
+    }
+
+    const ocrStatus = !ocr.success
+      ? 'failed'
+      : ocr.method === 'regex_full'
+        ? 'success'
+        : 'partial';
+
+    let autoApproved = false;
+    let finalStatus = 'pending';
+    let adminRemark = null;
+
+    if (ocr.success && ocr.extracted_chassis && vehicle.chassis_number) {
+      if (chassisMatches(ocr.extracted_chassis, vehicle.chassis_number)) {
+        autoApproved = true;
+        finalStatus = 'approved';
+        adminRemark = 'Auto-approved via OCR chassis verification';
+      }
+    }
+
+    try {
+      await updateClaimOcr(claim.id, {
+        ocr_extracted_chassis: ocr.extracted_chassis,
+        ocr_confidence: ocr.confidence,
+        ocr_raw_text: ocr.raw_text,
+        ocr_status: ocrStatus,
+        auto_approved: autoApproved,
+        status: finalStatus,
+        admin_remark: adminRemark,
+      });
+    } catch {
+      // claim row already exists with status='pending' — safe to continue
+    }
+
+    if (autoApproved) {
+      await setVehicleClaimed(vehicle.vehicle_id, req.user.id);
+      logAudit(req.user.id, 'VEHICLE_CLAIM_AUTO_APPROVED', 'vehicle_claims', claim.id);
+
+      try {
+        await createNotification(
+          req.user.id,
+          `Your vehicle claim for ${normalized} was automatically approved via document verification`,
+          'system'
+        );
+      } catch {
+        // notification failure must never fail the claim request
+      }
+
+      return sendResponse(res, 201, true, 'Claim approved automatically — chassis number verified from RC document', {
+        claim_id: claim.id,
+        vehicle_id: vehicle.vehicle_id,
+        vehicle_number: vehicle.vehicle_number,
+        status: 'approved',
+        auto_approved: true,
+      });
+    }
 
     return sendResponse(res, 201, true, 'Claim submitted for admin review', {
       claim_id: claim.id,
       vehicle_id: vehicle.vehicle_id,
       vehicle_number: vehicle.vehicle_number,
       status: 'pending',
+      auto_approved: false,
     });
   } catch (error) {
     return sendResponse(res, 500, false, 'Failed to submit claim', { error: error.message });
@@ -102,9 +182,28 @@ async function claimNew(req, res) {
 async function getPendingVehicleClaims(req, res) {
   try {
     const claims = await getPendingClaims();
-    return sendResponse(res, 200, true, 'Pending vehicle claims fetched', { claims });
+    const enriched = claims.map(c => {
+      const chassis_match = c.ocr_status === 'failed' || !c.ocr_extracted_chassis || !c.db_chassis
+        ? null
+        : chassisMatches(c.ocr_extracted_chassis, c.db_chassis);
+      return {
+        ...c,
+        ocr_raw_text: c.ocr_raw_text ? c.ocr_raw_text.slice(0, 200) : null,
+        chassis_match,
+      };
+    });
+    return sendResponse(res, 200, true, 'Pending vehicle claims fetched', { claims: enriched });
   } catch (error) {
     return sendResponse(res, 500, false, 'Failed to fetch claims', { error: error.message });
+  }
+}
+
+async function getResolvedVehicleClaims(req, res) {
+  try {
+    const claims = await getResolvedClaims();
+    return sendResponse(res, 200, true, 'Resolved vehicle claims fetched', { claims });
+  } catch (error) {
+    return sendResponse(res, 500, false, 'Failed to fetch resolved claims', { error: error.message });
   }
 }
 
@@ -151,4 +250,4 @@ async function resolveVehicleClaim(req, res) {
   }
 }
 
-module.exports = { claimByMatch, claimNew, getPendingVehicleClaims, resolveVehicleClaim };
+module.exports = { claimByMatch, claimNew, getPendingVehicleClaims, getResolvedVehicleClaims, resolveVehicleClaim };

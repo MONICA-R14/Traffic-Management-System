@@ -32,6 +32,17 @@ async function setVehicleClaimed(vehicle_id, owner_user_id) {
     "UPDATE vehicles SET status = 'claimed', owner_user_id = ? WHERE vehicle_id = ?",
     [owner_user_id ?? null, vehicle_id ?? null]
   );
+
+  // My Vehicles page reads from this junction table, not vehicles.owner_user_id —
+  // without this insert, an approved/claimed vehicle never shows up for the user.
+  await pool.execute(
+    `INSERT INTO user_vehicles (user_id, vehicle_id)
+     SELECT ?, ? FROM DUAL
+     WHERE NOT EXISTS (
+       SELECT 1 FROM user_vehicles WHERE user_id = ? AND vehicle_id = ?
+     )`,
+    [owner_user_id ?? null, vehicle_id ?? null, owner_user_id ?? null, vehicle_id ?? null]
+  );
 }
 
 async function setVehicleUnregistered(vehicle_id) {
@@ -69,7 +80,8 @@ async function getPendingClaims() {
   const sql = `
     SELECT
       vc.id, vc.claim_type, vc.status, vc.chassis_last4, vc.rc_document_path, vc.created_at,
-      v.vehicle_id, v.vehicle_number, v.vehicle_type, v.chassis_number, v.status AS vehicle_status,
+      vc.ocr_extracted_chassis, vc.ocr_confidence, vc.ocr_raw_text, vc.ocr_status, vc.auto_approved,
+      v.vehicle_id, v.vehicle_number, v.vehicle_type, v.chassis_number AS db_chassis, v.status AS vehicle_status,
       u.user_id, u.name AS user_name, u.email AS user_email
     FROM vehicle_claims vc
     JOIN vehicles v ON vc.vehicle_id = v.vehicle_id
@@ -79,6 +91,62 @@ async function getPendingClaims() {
   `;
   const [rows] = await pool.execute(sql);
   return rows;
+}
+
+async function getResolvedClaims() {
+  const sql = `
+    SELECT
+      vc.id, vc.claim_type, vc.status, vc.chassis_last4, vc.admin_remark,
+      vc.created_at, vc.reviewed_at, vc.auto_approved, vc.ocr_status, vc.ocr_extracted_chassis,
+      v.vehicle_id, v.vehicle_number, v.vehicle_type, v.chassis_number AS db_chassis,
+      u.user_id, u.name AS user_name, u.email AS user_email,
+      r.name AS reviewer_name
+    FROM vehicle_claims vc
+    JOIN vehicles v ON vc.vehicle_id = v.vehicle_id
+    JOIN users u ON vc.user_id = u.user_id
+    LEFT JOIN users r ON vc.reviewed_by = r.user_id
+    WHERE vc.status IN ('approved', 'rejected')
+    ORDER BY vc.reviewed_at DESC, vc.created_at DESC
+    LIMIT 200
+  `;
+  const [rows] = await pool.execute(sql);
+  return rows;
+}
+
+async function updateClaimOcr(id, fields) {
+  const {
+    ocr_extracted_chassis = null,
+    ocr_confidence = null,
+    ocr_raw_text = null,
+    ocr_status = 'failed',
+    auto_approved = false,
+    status = 'pending',
+    admin_remark = null,
+  } = fields || {};
+
+  const sql = `
+    UPDATE vehicle_claims
+    SET ocr_extracted_chassis = ?,
+        ocr_confidence = ?,
+        ocr_raw_text = ?,
+        ocr_status = ?,
+        auto_approved = ?,
+        status = ?,
+        admin_remark = ?,
+        reviewed_at = CASE WHEN ? = 1 THEN NOW() ELSE reviewed_at END
+    WHERE id = ?
+  `;
+  await pool.execute(sql, [
+    ocr_extracted_chassis,
+    ocr_confidence,
+    ocr_raw_text,
+    ocr_status,
+    auto_approved ? 1 : 0,
+    status,
+    admin_remark,
+    auto_approved ? 1 : 0,
+    id ?? null,
+  ]);
 }
 
 async function getClaimById(id) {
@@ -111,6 +179,8 @@ module.exports = {
   setVehicleUnregistered,
   createClaim,
   getPendingClaims,
+  getResolvedClaims,
+  updateClaimOcr,
   getClaimById,
   resolveClaim,
 };

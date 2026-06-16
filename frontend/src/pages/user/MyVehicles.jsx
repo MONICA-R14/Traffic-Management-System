@@ -149,7 +149,7 @@ function ClaimByMatchModal({ onClose, onClaimed }) {
 }
 
 function ClaimNewModal({ onClose, onClaimed }) {
-  const [form, setForm] = useState({ vehicle_number: '', vehicle_type: 'car', chassis_number: '' });
+  const [form, setForm] = useState({ vehicle_number: '', vehicle_type: '4-wheeler', chassis_number: '' });
   const [file, setFile] = useState(null);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
@@ -170,8 +170,10 @@ function ClaimNewModal({ onClose, onClaimed }) {
       fd.append('chassis_number', form.chassis_number.trim().toUpperCase());
       fd.append('rc_document', file);
       const r = await api.post('/api/user/vehicle-claims/new', fd, { headers: { 'Content-Type': undefined } });
-      if (r.data?.success) { onClaimed(); onClose(); }
-      else setErr(r.data?.message ?? 'Claim failed');
+      if (r.data?.success) {
+        onClaimed({ auto_approved: !!r.data?.data?.auto_approved, vehicle_number: r.data?.data?.vehicle_number });
+        onClose();
+      } else setErr(r.data?.message ?? 'Claim failed');
     } catch (ex) {
       setErr(ex.response?.data?.message ?? 'Claim submission failed');
     } finally {
@@ -198,7 +200,7 @@ function ClaimNewModal({ onClose, onClaimed }) {
             <div className="form-g" style={{ marginTop: 10 }}>
               <label className="lbl">Vehicle Type</label>
               <select className="inp" value={form.vehicle_type} onChange={e => setF('vehicle_type', e.target.value)}>
-                {['car','bike','truck','bus','auto','van','other'].map(t => (
+                {['2-wheeler', '4-wheeler', 'commercial'].map(t => (
                   <option key={t} value={t}>{t.charAt(0).toUpperCase()+t.slice(1)}</option>
                 ))}
               </select>
@@ -217,12 +219,17 @@ function ClaimNewModal({ onClose, onClaimed }) {
               />
             </div>
             {err && <div className="alert-b alert-d" style={{ marginTop: 8 }}>{err}</div>}
+            {loading && (
+              <div style={{ fontSize: 12, color: 'var(--text2)', marginTop: 8 }}>
+                ⏳ Claim submitted — processing document…
+              </div>
+            )}
           </form>
         </div>
         <div className="modal-ft">
-          <button className="btn btn-sec" onClick={onClose}>Cancel</button>
+          <button className="btn btn-sec" onClick={onClose} disabled={loading}>Cancel</button>
           <button className="btn btn-primary" onClick={submit} disabled={loading}>
-            {loading ? 'Submitting…' : 'Submit Claim'}
+            {loading ? 'Processing…' : 'Submit Claim'}
           </button>
         </div>
       </div>
@@ -236,6 +243,7 @@ export default function MyVehicles() {
   const [modal, setModal]         = useState(null); // 'link' | 'claimA' | 'claimB' | null
   const [confirmId, setConfirmId] = useState(null);
   const [toast, setToast]         = useState('');
+  const [toastType, setToastType] = useState('ts');
 
   const load = useCallback(() => {
     setLoading(true);
@@ -247,9 +255,10 @@ export default function MyVehicles() {
 
   useEffect(() => { load(); }, [load]);
 
-  function showToast(msg) {
+  function showToast(msg, type = 'ts') {
     setToast(msg);
-    setTimeout(() => setToast(''), 3000);
+    setToastType(type);
+    setTimeout(() => setToast(''), 4000);
   }
 
   async function doUnlink() {
@@ -269,7 +278,7 @@ export default function MyVehicles() {
 
   return (
     <div>
-      {toast && <div className="toast toast-suc" style={{ position: 'fixed', top: 20, right: 20, zIndex: 9999 }}>{toast}</div>}
+      {toast && <div className={`toast ${toastType}`} style={{ position: 'fixed', top: 20, right: 20, zIndex: 9999 }}>{toast}</div>}
 
       <div className="ph">
         <h1>🚗 My Vehicles</h1>
@@ -382,7 +391,14 @@ export default function MyVehicles() {
       {modal === 'claimB' && (
         <ClaimNewModal
           onClose={() => setModal(null)}
-          onClaimed={() => { load(); showToast('Claim submitted. Awaiting admin review.'); }}
+          onClaimed={(result) => {
+            load();
+            if (result?.auto_approved) {
+              showToast(`✅ Claim approved automatically! Vehicle ${result.vehicle_number ?? ''} linked to your account.`, 'ts');
+            } else {
+              showToast('⏳ Claim submitted for admin review. You’ll be notified when approved.', 'tw');
+            }
+          }}
         />
       )}
       {confirmId && (

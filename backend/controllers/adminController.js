@@ -20,7 +20,7 @@ const {
   markChallanPaidAdmin: markChallanPaidAdminInModel,
 } = require('../models/adminModel');
 const { calculateLateFee } = require('../utils/fineCalculator');
-const { getChallansWithAnomalies } = require('../models/officerModel');
+const { getChallansWithAnomalies, getAllShiftsForAdmin, getShiftChallansAdmin } = require('../models/officerModel');
 
 function sendResponse(res, statusCode, success, message, data = {}) {
   return res.status(statusCode).json({
@@ -215,6 +215,26 @@ async function getAnomalies(req, res) {
   }
 }
 
+async function getAdminShifts(req, res) {
+  try {
+    const officer_id = req.query?.officer_id ? Number(req.query.officer_id) : null;
+    const shifts = await getAllShiftsForAdmin(officer_id);
+    return sendResponse(res, 200, true, 'Shifts fetched', { shifts });
+  } catch (error) {
+    return sendResponse(res, 500, false, 'Failed to fetch shifts', { error: error.message });
+  }
+}
+
+async function getAdminShiftChallans(req, res) {
+  try {
+    const shift_id = req.params?.shift_id ?? null;
+    const challans = await getShiftChallansAdmin(shift_id);
+    return sendResponse(res, 200, true, 'Shift challans fetched', { challans });
+  } catch (error) {
+    return sendResponse(res, 500, false, 'Failed to fetch shift challans', { error: error.message });
+  }
+}
+
 async function getJurisdictions(req, res) {
   try {
     const jurisdictions = await getJurisdictionsFromModel();
@@ -319,7 +339,7 @@ async function updateVehicleStatus(req, res) {
   try {
     const vehicle_id = req.params?.id ?? null;
     const { status } = req.body || {};
-    const allowed = ['claimed', 'unclaimed', 'stolen', 'unregistered', 'pending_claim'];
+    const allowed = ['claimed', 'unregistered', 'pending_claim', 'stolen'];
     if (!status || !allowed.includes(status)) {
       return sendResponse(res, 400, false, `status must be one of: ${allowed.join(', ')}`, {});
     }
@@ -363,4 +383,6 @@ module.exports = {
   getAdminVehicles,
   updateVehicleStatus,
   markChallanPaid,
+  getAdminShifts,
+  getAdminShiftChallans,
 };

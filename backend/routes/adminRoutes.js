@@ -22,6 +22,8 @@ const {
   getAdminVehicles,
   updateVehicleStatus,
   markChallanPaid,
+  getAdminShifts,
+  getAdminShiftChallans,
 } = require('../controllers/adminController');
 const {
   officerAnalytics,
@@ -30,7 +32,7 @@ const {
   analyticsSummary,
 } = require('../controllers/analyticsController');
 const { getPendingDisputes, resolveDispute, getResolvedDisputes } = require('../controllers/disputeController');
-const { getPendingVehicleClaims, resolveVehicleClaim } = require('../controllers/vehicleClaimController');
+const { getPendingVehicleClaims, getResolvedVehicleClaims, resolveVehicleClaim } = require('../controllers/vehicleClaimController');
 
 const router = express.Router();
 
@@ -52,6 +54,7 @@ router.put('/challans/:id/mark-paid', markChallanPaid);
 router.get('/vehicles', getAdminVehicles);
 router.put('/vehicles/:id/status', updateVehicleStatus);
 router.get('/vehicle-claims', getPendingVehicleClaims);
+router.get('/vehicle-claims/resolved', getResolvedVehicleClaims);
 router.put('/vehicle-claims/:id', resolveVehicleClaim);
 router.get('/anomalies', getAnomalies);
 router.get('/court-referrals', getCourtReferrals);
@@ -62,6 +65,10 @@ router.put('/officers/:id/jurisdiction', updateOfficerJurisdiction);
 
 // Reminder job — manual trigger
 router.post('/reminders/run-now', runReminderNow);
+
+// Shift monitoring
+router.get('/shifts',                      getAdminShifts);
+router.get('/shifts/:shift_id/challans',   getAdminShiftChallans);
 
 // Smart Enforcement Analytics
 router.get('/analytics/officers', officerAnalytics);

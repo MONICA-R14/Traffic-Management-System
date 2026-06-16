@@ -234,6 +234,44 @@ async function getShiftChallans(shift_id, officer_id) {
   return rows;
 }
 
+async function getAllShiftsForAdmin(officer_id = null) {
+  let sql = `
+    SELECT
+      os.shift_id, os.officer_id, os.shift_start, os.shift_end,
+      os.beat_area, os.jurisdiction_id, os.status, os.created_at,
+      TIMESTAMPDIFF(MINUTE, os.shift_start, COALESCE(os.shift_end, NOW())) AS duration_minutes,
+      (SELECT COUNT(*) FROM challans c WHERE c.shift_id = os.shift_id) AS challans_in_shift,
+      u.name AS officer_name, u.badge_number
+    FROM officer_shifts os
+    JOIN users u ON os.officer_id = u.user_id
+  `;
+  const values = [];
+  if (officer_id !== null) {
+    sql += ' WHERE os.officer_id = ?';
+    values.push(officer_id);
+  }
+  sql += ' ORDER BY os.created_at DESC';
+  const [rows] = await pool.execute(sql, values);
+  return rows;
+}
+
+async function getShiftChallansAdmin(shift_id) {
+  const sql = `
+    SELECT
+      c.challan_id, c.location, c.challan_date, c.fine_amount,
+      c.base_fine, c.status, c.anomaly_flags,
+      v.vehicle_number, v.vehicle_type,
+      vl.violation_name, vl.severity
+    FROM challans c
+    JOIN vehicles v ON c.vehicle_id = v.vehicle_id
+    JOIN violations vl ON c.violation_id = vl.violation_id
+    WHERE c.shift_id = ?
+    ORDER BY c.challan_date DESC
+  `;
+  const [rows] = await pool.execute(sql, [shift_id ?? null]);
+  return rows;
+}
+
 async function getOfficerAnomalies(officer_id) {
   const sql = `
     SELECT
@@ -453,4 +491,6 @@ module.exports = {
   getViolationsForOfficer,
   getShiftChallans,
   getOfficerAnomalies,
+  getAllShiftsForAdmin,
+  getShiftChallansAdmin,
 };
