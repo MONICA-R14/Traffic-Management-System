@@ -91,6 +91,14 @@ async function getUserEmail(user_id) {
   return rows.length > 0 ? rows[0].email : null;
 }
 
+async function getUserInfo(user_id) {
+  const [rows] = await pool.execute(
+    'SELECT email, name FROM users WHERE user_id = ? LIMIT 1',
+    [user_id ?? null]
+  );
+  return rows.length > 0 ? rows[0] : null;
+}
+
 async function updatePaymentReceipt(payment_id, receipt_path) {
   await pool.execute(
     'UPDATE payments SET receipt_pdf_url = ? WHERE payment_id = ?',
@@ -183,6 +191,7 @@ module.exports = {
   getChallanById,
   getChallanWithDetails,
   getUserEmail,
+  getUserInfo,
   updatePaymentReceipt,
   createPayment,
   updateChallanStatus,

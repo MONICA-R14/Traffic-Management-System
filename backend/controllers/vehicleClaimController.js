@@ -9,11 +9,14 @@ const {
   getResolvedClaims,
   updateClaimOcr,
   getClaimById,
+  getClaimWithDetails,
   resolveClaim: resolveClaimInModel,
 } = require('../models/vehicleClaimModel');
+const { getUserInfo } = require('../models/userVehicleModel');
 const { logAudit } = require('../middleware/audit');
 const { extractChassisFromRC, chassisMatches } = require('../utils/ocrService');
 const { createNotification } = require('../models/notificationModel');
+const { sendEmail, baseEmail } = require('../utils/emailService');
 
 const OCR_IMAGE_EXTENSIONS = ['.jpg', '.jpeg', '.png'];
 const VALID_VEHICLE_TYPES = ['2-wheeler', '4-wheeler', 'commercial'];
@@ -158,6 +161,50 @@ async function claimNew(req, res) {
         // notification failure must never fail the claim request
       }
 
+      // Email — failure must NEVER fail the claim request
+      try {
+        const userInfo = await getUserInfo(req.user.id);
+        if (userInfo && userInfo.email) {
+          const fmt = n => Number(n || 0).toLocaleString('en-IN');
+          const userName = userInfo.name ?? 'Citizen';
+          const approvedAtStr = new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+          const body = `
+            <p style="color:#c8d8f0;margin:0 0 20px">Dear ${userName},</p>
+            <div style="background:rgba(5,150,105,0.12);border:1px solid rgba(5,150,105,0.4);border-radius:8px;padding:14px 16px;margin-bottom:22px">
+              <p style="color:#6ee7b7;margin:0;font-size:13px">Your ownership claim for vehicle <strong>${vehicle.vehicle_number}</strong> has been approved. The vehicle is now linked to your account.</p>
+            </div>
+            <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:22px">
+              <tr style="background:#0f1e35"><td style="padding:10px 14px;color:#7090b8;width:46%">Vehicle Number</td><td style="padding:10px 14px;color:#06b6d4;font-weight:bold;font-family:monospace">${vehicle.vehicle_number}</td></tr>
+              <tr style="background:#162440"><td style="padding:10px 14px;color:#7090b8">Vehicle Type</td><td style="padding:10px 14px;color:#e8f0fe">${vehicle.vehicle_type}</td></tr>
+              <tr style="background:#0f1e35"><td style="padding:10px 14px;color:#7090b8">Claim Type</td><td style="padding:10px 14px;color:#4ade80;font-weight:bold">Instant (Chassis Match)</td></tr>
+              <tr style="background:#162440"><td style="padding:10px 14px;color:#7090b8">Approved On</td><td style="padding:10px 14px;color:#e8f0fe">${approvedAtStr}</td></tr>
+              <tr style="background:#0f1e35"><td style="padding:10px 14px;color:#7090b8">Approved By</td><td style="padding:10px 14px;color:#e8f0fe">TrafficOS OCR System</td></tr>
+            </table>
+            <div style="background:rgba(29,110,245,0.12);border:1px solid rgba(29,110,245,0.35);border-radius:8px;padding:14px 16px;margin-bottom:22px">
+              <p style="color:#93c5fd;margin:0;font-size:13px">&#129302; This claim was automatically approved by our OCR document verification system after successfully extracting and matching your chassis number from the uploaded RC document.</p>
+            </div>
+            <div style="background:#0f1e35;border-radius:8px;padding:14px 16px;margin-bottom:22px">
+              <p style="color:#4ade80;margin:0 0 8px;font-size:13px;font-weight:bold">What&#8217;s next:</p>
+              <ul style="color:#8ca4cc;font-size:13px;margin:0;padding-left:20px;line-height:2.2">
+                <li>You can now view all challans for this vehicle</li>
+                <li>Pay fines directly from your account</li>
+                <li>Raise disputes on incorrect challans</li>
+                <li>Receive automatic notifications for new challans</li>
+              </ul>
+            </div>
+            <div style="text-align:center;margin:20px 0">
+              <a href="http://localhost:3000/user/vehicles" style="display:inline-block;background:linear-gradient(135deg,#059669,#34d399);color:#fff;text-decoration:none;padding:14px 32px;border-radius:8px;font-weight:bold;font-size:14px">View My Vehicles &#8594;</a>
+            </div>
+          `;
+          const subject = `🚗 Vehicle Claim Approved — ${vehicle.vehicle_number}`;
+          const html = baseEmail('🚗 Vehicle Ownership Claim Approved', '#059669', body);
+          await sendEmail(userInfo.email, subject, html);
+          logAudit(req.user.id, 'NOTIFICATION_SENT', 'vehicle_claims', claim.id);
+        }
+      } catch (emailErr) {
+        console.error('[EMAIL] Failed to send auto-approve claim email for claim #' + claim.id + ':', emailErr.message);
+      }
+
       return sendResponse(res, 201, true, 'Claim approved automatically — chassis number verified from RC document', {
         claim_id: claim.id,
         vehicle_id: vehicle.vehicle_id,
@@ -220,7 +267,7 @@ async function resolveVehicleClaim(req, res) {
       return sendResponse(res, 400, false, 'admin_remark is required', {});
     }
 
-    const claim = await getClaimById(claimId);
+    const claim = await getClaimWithDetails(claimId);
     if (!claim) {
       return sendResponse(res, 404, false, 'Claim not found', {});
     }
@@ -235,6 +282,49 @@ async function resolveVehicleClaim(req, res) {
     if (decision === 'approve') {
       await setVehicleClaimed(claim.vehicle_id, claim.user_id);
       logAudit(req.user.id, 'VEHICLE_CLAIM_APPROVED', 'vehicle_claims', claimId);
+
+      // Email for manual approval — failure must NEVER fail the request
+      try {
+        if (claim.user_email) {
+          const adminName = req.user.name ?? 'Admin';
+          const userName = claim.user_name ?? 'Citizen';
+          const approvedAtStr = new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+          const body = `
+            <p style="color:#c8d8f0;margin:0 0 20px">Dear ${userName},</p>
+            <div style="background:rgba(5,150,105,0.12);border:1px solid rgba(5,150,105,0.4);border-radius:8px;padding:14px 16px;margin-bottom:22px">
+              <p style="color:#6ee7b7;margin:0;font-size:13px">Your ownership claim for vehicle <strong>${claim.vehicle_number}</strong> has been approved. The vehicle is now linked to your account.</p>
+            </div>
+            <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:22px">
+              <tr style="background:#0f1e35"><td style="padding:10px 14px;color:#7090b8;width:46%">Vehicle Number</td><td style="padding:10px 14px;color:#06b6d4;font-weight:bold;font-family:monospace">${claim.vehicle_number}</td></tr>
+              <tr style="background:#162440"><td style="padding:10px 14px;color:#7090b8">Vehicle Type</td><td style="padding:10px 14px;color:#e8f0fe">${claim.vehicle_type}</td></tr>
+              <tr style="background:#0f1e35"><td style="padding:10px 14px;color:#7090b8">Claim Type</td><td style="padding:10px 14px;color:#93c5fd;font-weight:bold">Document Verified (Admin Review)</td></tr>
+              <tr style="background:#162440"><td style="padding:10px 14px;color:#7090b8">Approved On</td><td style="padding:10px 14px;color:#e8f0fe">${approvedAtStr}</td></tr>
+              <tr style="background:#0f1e35"><td style="padding:10px 14px;color:#7090b8">Approved By</td><td style="padding:10px 14px;color:#e8f0fe">Admin &#8212; ${adminName}</td></tr>
+            </table>
+            <div style="background:rgba(29,110,245,0.12);border:1px solid rgba(29,110,245,0.35);border-radius:8px;padding:14px 16px;margin-bottom:22px">
+              <p style="color:#93c5fd;margin:0;font-size:13px">&#128104;&#8205;&#128187; This claim was manually reviewed and approved by a TrafficOS administrator after verifying your RC document.</p>
+            </div>
+            <div style="background:#0f1e35;border-radius:8px;padding:14px 16px;margin-bottom:22px">
+              <p style="color:#4ade80;margin:0 0 8px;font-size:13px;font-weight:bold">What&#8217;s next:</p>
+              <ul style="color:#8ca4cc;font-size:13px;margin:0;padding-left:20px;line-height:2.2">
+                <li>You can now view all challans for this vehicle</li>
+                <li>Pay fines directly from your account</li>
+                <li>Raise disputes on incorrect challans</li>
+                <li>Receive automatic notifications for new challans</li>
+              </ul>
+            </div>
+            <div style="text-align:center;margin:20px 0">
+              <a href="http://localhost:3000/user/vehicles" style="display:inline-block;background:linear-gradient(135deg,#059669,#34d399);color:#fff;text-decoration:none;padding:14px 32px;border-radius:8px;font-weight:bold;font-size:14px">View My Vehicles &#8594;</a>
+            </div>
+          `;
+          const subject = `🚗 Vehicle Claim Approved — ${claim.vehicle_number}`;
+          const html = baseEmail('🚗 Vehicle Ownership Claim Approved', '#059669', body);
+          await sendEmail(claim.user_email, subject, html);
+          logAudit(req.user.id, 'NOTIFICATION_SENT', 'vehicle_claims', Number(claimId));
+        }
+      } catch (emailErr) {
+        console.error('[EMAIL] Failed to send claim approval email for claim #' + claimId + ':', emailErr.message);
+      }
     } else {
       await setVehicleUnregistered(claim.vehicle_id);
       logAudit(req.user.id, 'VEHICLE_CLAIM_REJECTED', 'vehicle_claims', claimId);

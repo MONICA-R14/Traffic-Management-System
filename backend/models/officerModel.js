@@ -324,6 +324,14 @@ async function getOwnerEmail(user_id) {
   return rows.length > 0 ? rows[0].email : null;
 }
 
+async function getOwnerInfo(user_id) {
+  const [rows] = await pool.execute(
+    'SELECT email, name FROM users WHERE user_id = ? LIMIT 1',
+    [user_id ?? null]
+  );
+  return rows.length > 0 ? rows[0] : null;
+}
+
 async function getOfficerBeatArea(user_id) {
   const [rows] = await pool.execute(
     'SELECT beat_area FROM users WHERE user_id = ? LIMIT 1',
@@ -480,6 +488,7 @@ module.exports = {
   getChallanByIdAndOfficer,
   cancelChallan,
   getOwnerEmail,
+  getOwnerInfo,
   getOfficerBeatArea,
   getChallansWithAnomalies,
   getJurisdictionFine,

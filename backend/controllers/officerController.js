@@ -22,8 +22,9 @@ const {
   getViolationsForOfficer: getViolationsForOfficerFromModel,
   getShiftChallans: getShiftChallansFromModel,
   getOfficerAnomalies: getOfficerAnomaliesFromModel,
+  getOwnerInfo: getOwnerInfoFromModel,
 } = require('../models/officerModel');
-const { sendEmail } = require('../utils/emailService');
+const { sendEmail, baseEmail } = require('../utils/emailService');
 
 function getMultiplier(offenseCount) {
   if (offenseCount === 0) return 1.00;
@@ -154,33 +155,56 @@ async function issueChallan(req, res) {
 
     if (vehicle.status === 'claimed' && vehicle.owner_user_id) {
       try {
-        const ownerEmail = await getOwnerEmail(vehicle.owner_user_id);
-        if (ownerEmail) {
-          const dueDateStr = new Date(challan.due_date).toLocaleDateString('en-IN', {
-            day: '2-digit', month: 'short', year: 'numeric',
-          });
-          const subject = `Traffic Challan Issued - ${vehicle.vehicle_number}`;
-          const html = `
-            <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;border:1px solid #e0e0e0;border-radius:6px;overflow:hidden;">
-              <div style="background:#d32f2f;padding:20px 24px;">
-                <h2 style="color:#fff;margin:0;">Traffic Challan Issued</h2>
-              </div>
-              <div style="padding:24px;">
-                <p style="margin:0 0 16px;">A new challan has been issued for your vehicle <strong>${vehicle.vehicle_number}</strong>.</p>
-                <table style="width:100%;border-collapse:collapse;font-size:14px;">
-                  <tr style="background:#f5f5f5;"><td style="padding:8px 12px;font-weight:bold;">Challan ID</td><td style="padding:8px 12px;">#${challan.challan_id}</td></tr>
-                  <tr><td style="padding:8px 12px;font-weight:bold;">Vehicle Number</td><td style="padding:8px 12px;">${vehicle.vehicle_number}</td></tr>
-                  <tr style="background:#f5f5f5;"><td style="padding:8px 12px;font-weight:bold;">Violation</td><td style="padding:8px 12px;">${violation.violation_name}</td></tr>
-                  <tr><td style="padding:8px 12px;font-weight:bold;">Location</td><td style="padding:8px 12px;">${challan.location}</td></tr>
-                  <tr style="background:#f5f5f5;"><td style="padding:8px 12px;font-weight:bold;">Base Fine</td><td style="padding:8px 12px;">&#8377;${challan.base_violation_fine}</td></tr>
-                  <tr><td style="padding:8px 12px;font-weight:bold;">Repeat Offenses</td><td style="padding:8px 12px;">${challan.repeat_offense_count} prior offense(s) &mdash; ${challan.fine_multiplier}x multiplier</td></tr>
-                  <tr style="background:#f5f5f5;"><td style="padding:8px 12px;font-weight:bold;color:#d32f2f;">Total Fine</td><td style="padding:8px 12px;font-weight:bold;color:#d32f2f;">&#8377;${challan.fine_amount ?? challan.base_violation_fine}</td></tr>
-                  <tr><td style="padding:8px 12px;font-weight:bold;">Due Date</td><td style="padding:8px 12px;">${dueDateStr}</td></tr>
-                </table>
-                <p style="margin:16px 0 0;font-size:13px;color:#666;">Late fees apply after the due date. Please pay on time to avoid additional charges.</p>
-              </div>
-            </div>`;
-          await sendEmail(ownerEmail, subject, html);
+        const ownerInfo = await getOwnerInfoFromModel(vehicle.owner_user_id);
+        if (ownerInfo && ownerInfo.email) {
+          const officerProfile = await getOfficerProfileFromModel(req.user.id);
+          const badge = officerProfile?.badge_number ?? 'N/A';
+          const officerName = req.user.name ?? 'Officer';
+          const ownerName = ownerInfo.name ?? 'Vehicle Owner';
+          const fine = Number(challan.fine_amount ?? challan.base_violation_fine ?? 0);
+          const fmt = n => Number(n || 0).toLocaleString('en-IN');
+          const nowDate = new Date();
+          const challanDateStr = nowDate.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+          const challanTimeStr = nowDate.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
+          const dueDateStr = new Date(challan.due_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+          const severityColor = violation.severity === 'critical' ? '#f87171' : violation.severity === 'major' ? '#fb923c' : '#4ade80';
+
+          const body = `
+            <p style="color:#c8d8f0;margin:0 0 20px">Dear ${ownerName},</p>
+            <div style="background:rgba(220,38,38,0.12);border:1px solid rgba(220,38,38,0.4);border-radius:8px;padding:14px 16px;margin-bottom:22px">
+              <p style="color:#fca5a5;margin:0;font-size:13px">A traffic challan has been issued against your vehicle.</p>
+            </div>
+            <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:22px">
+              <tr style="background:#0f1e35"><td style="padding:10px 14px;color:#7090b8;width:46%">Challan ID</td><td style="padding:10px 14px;color:#e8f0fe;font-weight:bold">#${challan.challan_id}</td></tr>
+              <tr style="background:#162440"><td style="padding:10px 14px;color:#7090b8">Vehicle Number</td><td style="padding:10px 14px;color:#e8f0fe;font-weight:bold;font-family:monospace">${vehicle.vehicle_number}</td></tr>
+              <tr style="background:#0f1e35"><td style="padding:10px 14px;color:#7090b8">Violation</td><td style="padding:10px 14px;color:#e8f0fe">${violation.violation_name}</td></tr>
+              <tr style="background:#162440"><td style="padding:10px 14px;color:#7090b8">Severity</td><td style="padding:10px 14px;color:${severityColor};font-weight:bold;text-transform:uppercase">${violation.severity}</td></tr>
+              <tr style="background:#0f1e35"><td style="padding:10px 14px;color:#7090b8">Location</td><td style="padding:10px 14px;color:#e8f0fe">${challan.location}</td></tr>
+              <tr style="background:#162440"><td style="padding:10px 14px;color:#7090b8">Date &amp; Time</td><td style="padding:10px 14px;color:#e8f0fe">${challanDateStr} at ${challanTimeStr}</td></tr>
+              <tr style="background:#0f1e35"><td style="padding:10px 14px;color:#7090b8">Issued By</td><td style="padding:10px 14px;color:#e8f0fe">Officer ${officerName} (${badge})</td></tr>
+              <tr style="background:#162440"><td style="padding:10px 14px;color:#7090b8">Base Fine</td><td style="padding:10px 14px;color:#e8f0fe">&#8377;${fmt(challan.base_violation_fine)}</td></tr>
+              <tr style="background:#0f1e35"><td style="padding:10px 14px;color:#7090b8">Repeat Multiplier</td><td style="padding:10px 14px;color:#e8f0fe">${challan.fine_multiplier}x</td></tr>
+              <tr style="background:#162440"><td style="padding:10px 14px;color:#f87171;font-weight:bold">Final Fine</td><td style="padding:10px 14px;color:#f87171;font-weight:bold;font-size:15px">&#8377;${fmt(fine)}</td></tr>
+              <tr style="background:#0f1e35"><td style="padding:10px 14px;color:#7090b8;font-weight:bold">Due Date</td><td style="padding:10px 14px;color:#fbbf24;font-weight:bold">${dueDateStr}</td></tr>
+            </table>
+            <div style="background:rgba(217,119,6,0.12);border:1px solid rgba(217,119,6,0.35);border-radius:8px;padding:14px 16px;margin-bottom:20px">
+              <p style="color:#fbbf24;margin:0 0 8px;font-size:13px;font-weight:bold">&#9888;&#65039; Late fees apply if unpaid after due date:</p>
+              <ul style="color:#e8c84a;font-size:13px;margin:4px 0 0;padding-left:20px;line-height:2.2">
+                <li>1&#8211;7 days overdue: +10% (&#8377;${fmt(Math.round(fine * 0.10))} extra)</li>
+                <li>8&#8211;14 days overdue: +20% (&#8377;${fmt(Math.round(fine * 0.20))} extra)</li>
+                <li>15+ days overdue: +30% (&#8377;${fmt(Math.round(fine * 0.30))} extra)</li>
+              </ul>
+            </div>
+            ${challan.court_referred ? `<div style="background:rgba(220,38,38,0.15);border:1px solid rgba(220,38,38,0.45);border-radius:8px;padding:14px 16px;margin-bottom:20px"><p style="color:#fca5a5;margin:0;font-size:13px">&#127963; <strong>COURT REFERRAL:</strong> This is a critical violation and has been flagged for potential court referral.</p></div>` : ''}
+            <div style="text-align:center;margin:24px 0 20px">
+              <a href="http://localhost:3000/user/pay" style="display:inline-block;background:linear-gradient(135deg,#1d6ef5,#06b6d4);color:#fff;text-decoration:none;padding:14px 32px;border-radius:8px;font-weight:bold;font-size:14px">Login to Pay Fine &#8594;</a>
+            </div>
+            <p style="color:#506080;font-size:12px;text-align:center;margin:0">If you believe this challan was issued in error, you can raise a dispute after logging in to your account.</p>
+          `;
+
+          const subject = `⚠️ Traffic Challan Issued — #${challan.challan_id} | ${vehicle.vehicle_number}`;
+          const html = baseEmail('⚠️ New Traffic Challan Issued', '#dc2626', body);
+          await sendEmail(ownerInfo.email, subject, html);
           logAudit(req.user.id, 'NOTIFICATION_SENT', 'challans', challan.challan_id);
         }
       } catch (emailErr) {

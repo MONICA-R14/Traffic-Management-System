@@ -172,6 +172,23 @@ async function resolveClaim(id, status, admin_remark, reviewed_by) {
   return { id, status, admin_remark, reviewed_by, affectedRows: result.affectedRows };
 }
 
+async function getClaimWithDetails(id) {
+  const [rows] = await pool.execute(`
+    SELECT vc.id, vc.vehicle_id, vc.user_id, vc.claim_type, vc.status,
+           vc.admin_remark, vc.auto_approved, vc.created_at, vc.reviewed_at,
+           v.vehicle_number, v.vehicle_type,
+           u.name AS user_name, u.email AS user_email,
+           r.name AS reviewer_name
+    FROM vehicle_claims vc
+    JOIN vehicles v ON vc.vehicle_id = v.vehicle_id
+    JOIN users u ON vc.user_id = u.user_id
+    LEFT JOIN users r ON vc.reviewed_by = r.user_id
+    WHERE vc.id = ?
+    LIMIT 1
+  `, [id ?? null]);
+  return rows.length > 0 ? rows[0] : null;
+}
+
 module.exports = {
   getVehicleByNumber,
   createVehicleForClaim,
@@ -183,4 +200,5 @@ module.exports = {
   updateClaimOcr,
   getClaimById,
   resolveClaim,
+  getClaimWithDetails,
 };

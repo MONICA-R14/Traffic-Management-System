@@ -3,6 +3,7 @@ const {
   getChallanWithOwnership,
   getDisputeByChallan,
   getDisputeById,
+  getDisputeWithDetails,
   createDispute,
   getPendingDisputes: getPendingDisputesFromModel,
   resolveDispute: resolveDisputeInModel,
@@ -13,6 +14,7 @@ const {
 const { logAudit } = require('../middleware/audit');
 const { calculateLateFee } = require('../utils/fineCalculator');
 const { createNotification } = require('../models/notificationModel');
+const { sendEmail, baseEmail } = require('../utils/emailService');
 
 function sendResponse(res, statusCode, success, message, data = {}) {
   return res.status(statusCode).json({
@@ -116,6 +118,55 @@ async function resolveDispute(req, res) {
     await createNotification(dispute.user_id, notifMsg, 'dispute');
 
     logAudit(req.user.id, 'DISPUTE_RESOLVED', 'disputes', dispute_id);
+
+    // Email notification — failure must NEVER fail the dispute resolution
+    try {
+      const details = await getDisputeWithDetails(dispute_id);
+      if (details && details.user_email) {
+        const fmt = n => Number(n || 0).toLocaleString('en-IN');
+        const userName = details.user_name ?? 'Citizen';
+        const adminName = req.user.name ?? 'Admin';
+        const resolvedAtStr = new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+        const accepted = decision === 'accepted';
+        const accentColor = accepted ? '#059669' : '#dc2626';
+        const title = accepted ? '✅ Dispute Approved — Fine Waived' : '❌ Dispute Rejected — Fine Remains Due';
+
+        const resultBox = accepted
+          ? `<div style="background:rgba(5,150,105,0.12);border:1px solid rgba(5,150,105,0.4);border-radius:8px;padding:14px 16px;margin-bottom:22px"><p style="color:#6ee7b7;margin:0;font-size:13px">Your dispute has been reviewed and <strong>APPROVED</strong> by the admin. The fine for challan #${details.challan_id} has been waived. No payment is required.</p></div>`
+          : `<div style="background:rgba(220,38,38,0.12);border:1px solid rgba(220,38,38,0.4);border-radius:8px;padding:14px 16px;margin-bottom:22px"><p style="color:#fca5a5;margin:0;font-size:13px">Your dispute has been reviewed and <strong>REJECTED</strong> by the admin. The fine for challan #${details.challan_id} remains due and must be paid by the original due date.</p></div>`;
+
+        const ctaBtn = accepted
+          ? `<a href="http://localhost:3000/user/challans" style="display:inline-block;background:linear-gradient(135deg,#059669,#34d399);color:#fff;text-decoration:none;padding:14px 32px;border-radius:8px;font-weight:bold;font-size:14px">View My Challans &#8594;</a>`
+          : `<a href="http://localhost:3000/user/pay" style="display:inline-block;background:linear-gradient(135deg,#dc2626,#f87171);color:#fff;text-decoration:none;padding:14px 32px;border-radius:8px;font-weight:bold;font-size:14px">Pay Fine Now &#8594;</a>`;
+
+        const body = `
+          <p style="color:#c8d8f0;margin:0 0 20px">Dear ${userName},</p>
+          ${resultBox}
+          <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:22px">
+            <tr style="background:#0f1e35"><td style="padding:10px 14px;color:#7090b8;width:46%">Dispute ID</td><td style="padding:10px 14px;color:#e8f0fe;font-weight:bold">#${details.dispute_id}</td></tr>
+            <tr style="background:#162440"><td style="padding:10px 14px;color:#7090b8">Challan ID</td><td style="padding:10px 14px;color:#e8f0fe">#${details.challan_id}</td></tr>
+            <tr style="background:#0f1e35"><td style="padding:10px 14px;color:#7090b8">Vehicle Number</td><td style="padding:10px 14px;color:#e8f0fe;font-family:monospace">${details.vehicle_number}</td></tr>
+            <tr style="background:#162440"><td style="padding:10px 14px;color:#7090b8">Your Reason</td><td style="padding:10px 14px;color:#e8f0fe">${details.reason}</td></tr>
+            <tr style="background:#0f1e35"><td style="padding:10px 14px;color:#7090b8">Decision</td><td style="padding:10px 14px;color:${accepted ? '#4ade80' : '#f87171'};font-weight:bold">${accepted ? 'APPROVED' : 'REJECTED'}</td></tr>
+            <tr style="background:#162440"><td style="padding:10px 14px;color:#7090b8">Reviewed On</td><td style="padding:10px 14px;color:#e8f0fe">${resolvedAtStr}</td></tr>
+          </table>
+          <div style="background:rgba(29,110,245,0.12);border:1px solid rgba(29,110,245,0.35);border-radius:8px;padding:14px 16px;margin-bottom:22px">
+            <p style="color:#93c5fd;margin:0 0 8px;font-size:13px;font-weight:bold">&#128172; Admin Response:</p>
+            <p style="color:#c8d8f0;margin:0;font-size:13px">${admin_remark.trim()}</p>
+          </div>
+          <div style="text-align:center;margin:20px 0">${ctaBtn}</div>
+          <p style="color:#506080;font-size:12px;text-align:center;margin:0">Admin decisions are final. No further appeal is possible within this system.</p>
+        `;
+
+        const decisionLabel = accepted ? 'Approved' : 'Rejected';
+        const subject = `📋 Dispute ${decisionLabel} — #${details.dispute_id} | Challan #${details.challan_id}`;
+        const html = baseEmail(title, accentColor, body);
+        await sendEmail(details.user_email, subject, html);
+        logAudit(req.user.id, 'NOTIFICATION_SENT', 'disputes', Number(dispute_id));
+      }
+    } catch (emailErr) {
+      console.error('[EMAIL] Failed to send dispute resolution email for dispute #' + dispute_id + ':', emailErr.message);
+    }
 
     return sendResponse(res, 200, true, 'Dispute resolved', {
       dispute_id: Number(dispute_id),

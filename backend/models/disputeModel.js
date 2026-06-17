@@ -164,6 +164,23 @@ async function getResolvedDisputes() {
   return rows;
 }
 
+async function getDisputeWithDetails(dispute_id) {
+  const [rows] = await pool.execute(`
+    SELECT d.dispute_id, d.challan_id, d.user_id, d.reason, d.status,
+           d.admin_remark, d.created_at, d.resolved_at,
+           v.vehicle_number, vl.violation_name,
+           u.name AS user_name, u.email AS user_email
+    FROM disputes d
+    JOIN challans c ON d.challan_id = c.challan_id
+    JOIN vehicles v ON c.vehicle_id = v.vehicle_id
+    JOIN violations vl ON c.violation_id = vl.violation_id
+    JOIN users u ON d.user_id = u.user_id
+    WHERE d.dispute_id = ?
+    LIMIT 1
+  `, [dispute_id ?? null]);
+  return rows.length > 0 ? rows[0] : null;
+}
+
 module.exports = {
   getChallanById,
   getChallanWithOwnership,
@@ -175,4 +192,5 @@ module.exports = {
   updateChallanStatus,
   getMyDisputes,
   getResolvedDisputes,
+  getDisputeWithDetails,
 };

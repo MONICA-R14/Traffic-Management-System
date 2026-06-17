@@ -8,6 +8,7 @@ const {
   getChallanById,
   getChallanWithDetails,
   getUserEmail,
+  getUserInfo,
   updatePaymentReceipt,
   createPayment,
   updateChallanStatus,
@@ -18,7 +19,7 @@ const {
 const { logAudit } = require('../middleware/audit');
 const { calculateLateFee } = require('../utils/fineCalculator');
 const { getNotifications: getNotificationsFromModel, markAllRead: markAllReadInModel } = require('../models/notificationModel');
-const { sendEmail } = require('../utils/emailService');
+const { sendEmail, baseEmail } = require('../utils/emailService');
 const { generateReceiptPdf } = require('../utils/receiptGenerator');
 
 function sendResponse(res, statusCode, success, message, data = {}) {
@@ -131,8 +132,8 @@ async function payChallan(req, res) {
 
     // Receipt PDF + email — failure here must NEVER fail the payment
     try {
-      const userEmail = await getUserEmail(req.user.id);
-      if (userEmail) {
+      const userInfo = await getUserInfo(req.user.id);
+      if (userInfo && userInfo.email) {
         const receiptsDir = path.join(__dirname, '..', 'uploads', 'receipts');
         if (!fs.existsSync(receiptsDir)) fs.mkdirSync(receiptsDir, { recursive: true });
 
@@ -151,29 +152,38 @@ async function payChallan(req, res) {
 
         await updatePaymentReceipt(payment.payment_id, `uploads/receipts/${transaction_ref}.pdf`);
 
-        const subject = `Payment Receipt - ${transaction_ref}`;
-        const html = `
-          <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;border:1px solid #e0e0e0;border-radius:6px;overflow:hidden;">
-            <div style="background:#1976d2;padding:20px 24px;">
-              <h2 style="color:#fff;margin:0;">Payment Receipt</h2>
-            </div>
-            <div style="padding:24px;">
-              <p style="margin:0 0 16px;">Thank you for your payment. Receipt attached.</p>
-              <table style="width:100%;border-collapse:collapse;font-size:14px;">
-                <tr style="background:#f5f5f5;"><td style="padding:8px 12px;font-weight:bold;">Transaction Ref</td><td style="padding:8px 12px;">${transaction_ref}</td></tr>
-                <tr><td style="padding:8px 12px;font-weight:bold;">Challan ID</td><td style="padding:8px 12px;">#${challan_id}</td></tr>
-                <tr style="background:#f5f5f5;"><td style="padding:8px 12px;font-weight:bold;">Vehicle Number</td><td style="padding:8px 12px;">${challan.vehicle_number}</td></tr>
-                <tr><td style="padding:8px 12px;font-weight:bold;">Violation</td><td style="padding:8px 12px;">${challan.violation_name}</td></tr>
-                <tr style="background:#f5f5f5;"><td style="padding:8px 12px;font-weight:bold;">Fine Amount</td><td style="padding:8px 12px;">&#8377;${effectiveFine.toFixed(2)}</td></tr>
-                <tr><td style="padding:8px 12px;font-weight:bold;">Late Fee</td><td style="padding:8px 12px;">&#8377;${late_fee.toFixed(2)}</td></tr>
-                <tr style="background:#f5f5f5;font-weight:bold;color:#1976d2;"><td style="padding:8px 12px;">Total Paid</td><td style="padding:8px 12px;">&#8377;${amount_paid.toFixed(2)}</td></tr>
-                <tr><td style="padding:8px 12px;font-weight:bold;">Payment Mode</td><td style="padding:8px 12px;">${payment_mode}</td></tr>
-                <tr style="background:#f5f5f5;"><td style="padding:8px 12px;font-weight:bold;">Paid At</td><td style="padding:8px 12px;">${paid_at.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</td></tr>
-              </table>
-            </div>
-          </div>`;
+        const fmt = n => Number(n || 0).toLocaleString('en-IN');
+        const userName = userInfo.name ?? 'Citizen';
+        const paidAtStr = paid_at.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true });
 
-        await sendEmail(userEmail, subject, html, [
+        const body = `
+          <p style="color:#c8d8f0;margin:0 0 20px">Dear ${userName},</p>
+          <div style="background:rgba(5,150,105,0.12);border:1px solid rgba(5,150,105,0.4);border-radius:8px;padding:14px 16px;margin-bottom:22px">
+            <p style="color:#6ee7b7;margin:0;font-size:13px">Your payment has been received and your challan is now marked as paid.</p>
+          </div>
+          <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:22px">
+            <tr style="background:#0f1e35"><td style="padding:10px 14px;color:#7090b8;width:46%">Transaction Ref</td><td style="padding:10px 14px;color:#06b6d4;font-weight:bold;font-family:monospace">${transaction_ref}</td></tr>
+            <tr style="background:#162440"><td style="padding:10px 14px;color:#7090b8">Payment Date</td><td style="padding:10px 14px;color:#e8f0fe">${paidAtStr}</td></tr>
+            <tr style="background:#0f1e35"><td style="padding:10px 14px;color:#7090b8">Payment Mode</td><td style="padding:10px 14px;color:#e8f0fe">${payment_mode}</td></tr>
+            <tr style="background:#162440"><td style="padding:10px 14px;color:#7090b8">Challan ID</td><td style="padding:10px 14px;color:#e8f0fe;font-weight:bold">#${challan_id}</td></tr>
+            <tr style="background:#0f1e35"><td style="padding:10px 14px;color:#7090b8">Vehicle Number</td><td style="padding:10px 14px;color:#e8f0fe;font-family:monospace">${challan.vehicle_number}</td></tr>
+            <tr style="background:#162440"><td style="padding:10px 14px;color:#7090b8">Violation</td><td style="padding:10px 14px;color:#e8f0fe">${challan.violation_name}</td></tr>
+            <tr style="background:#0f1e35"><td style="padding:10px 14px;color:#7090b8">Fine Amount</td><td style="padding:10px 14px;color:#e8f0fe">&#8377;${fmt(effectiveFine)}</td></tr>
+            <tr style="background:#162440"><td style="padding:10px 14px;color:#7090b8">Late Fee</td><td style="padding:10px 14px;color:#e8f0fe">&#8377;${fmt(late_fee)}</td></tr>
+            <tr style="background:#0f1e35"><td style="padding:10px 14px;color:#4ade80;font-weight:bold;font-size:14px">Total Paid</td><td style="padding:10px 14px;color:#4ade80;font-weight:bold;font-size:15px">&#8377;${fmt(amount_paid)}</td></tr>
+          </table>
+          <div style="background:rgba(29,110,245,0.12);border:1px solid rgba(29,110,245,0.35);border-radius:8px;padding:14px 16px;margin-bottom:22px">
+            <p style="color:#93c5fd;margin:0;font-size:13px">&#128206; Your payment receipt (PDF) is attached to this email.</p>
+          </div>
+          <div style="text-align:center;margin:20px 0">
+            <a href="http://localhost:3000/user/payments" style="display:inline-block;background:linear-gradient(135deg,#1d6ef5,#06b6d4);color:#fff;text-decoration:none;padding:14px 32px;border-radius:8px;font-weight:bold;font-size:14px">View Payment History &#8594;</a>
+          </div>
+          <p style="color:#506080;font-size:12px;text-align:center;margin:0">Keep this email as proof of payment. Transaction reference <strong style="color:#06b6d4">${transaction_ref}</strong> is your payment confirmation number.</p>
+        `;
+
+        const subject = `✅ Payment Confirmed — ${transaction_ref} | ₹${fmt(amount_paid)}`;
+        const html = baseEmail('✅ Payment Successful', '#059669', body);
+        await sendEmail(userInfo.email, subject, html, [
           { filename: `Receipt-${transaction_ref}.pdf`, path: receiptPath },
         ]);
 

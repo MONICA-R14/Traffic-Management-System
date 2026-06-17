@@ -37,6 +37,6 @@ desktop.ini
 *.pem
 .npm
 
-# Tesseract OCR language data (auto-downloaded at runtime, ~5MB binary)
-backend/eng.traineddata
+# Tesseract language models (auto-downloaded at runtime)
 *.traineddata
+backend/tessdata/
